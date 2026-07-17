@@ -8,7 +8,7 @@ with an include / may include / exclude filter for finding the teams you care ab
 ## Quick start
 
 ```sh
-python3 scrape.py     # build data/teams.json (~10-20 min the first time)
+python3 scrape.py --refresh    # build data/teams.json (~10-20 min the first time)
 python3 serve.py      # browse at http://localhost:8000
 ```
 

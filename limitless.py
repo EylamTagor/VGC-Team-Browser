@@ -94,7 +94,10 @@ def _text(raw):
 
 _ROW_RE = re.compile(r"<tr\b[^>]*data-date=.*?</tr>", re.S)
 _ATTR_RE = re.compile(r'data-(date|name|organizer|players|winner)="([^"]*)"')
-_TID_RE = re.compile(r"/tournament/([0-9a-f]{24})/")
+# Tournament ids are usually a 24-char hex ObjectId, but featured events get a
+# human-readable slug instead (e.g. /tournament/grandchampionsfestivalencore/).
+# Match any id segment, not just hex, or those big featured events get dropped.
+_TID_RE = re.compile(r'/tournament/([^/"]+)/')
 
 
 def parse_tournament_list(page_html):
@@ -137,6 +140,23 @@ def parse_details(page_html):
         "regulation": reg,
         "platform": html.unescape(platform.group(1)) if platform else None,
     }
+
+
+def regulation_in_name(name, regulation):
+    """True if the tournament title explicitly claims `regulation` (e.g. "M-B").
+
+    The details-page format field is unreliable: big community/third-party events
+    often register as "Custom format", and many organizers leave it on the prior
+    regulation ("M-A") after a new one starts. The real regulation is stated in
+    the title, so we trust an explicit title mention. Matches "Reg M-B",
+    "Regulation Set M-B", "Champions-MB", "reg MB", "MOBILE/M-B", etc. The
+    non-letter lookarounds keep "MB" from matching inside words like "Combat".
+    """
+    letters = [c for c in regulation.upper() if c.isalpha()]
+    if not letters:
+        return False
+    core = r"[\s.\-]?".join(re.escape(c) for c in letters)
+    return bool(re.search(r"(?<![A-Za-z])" + core + r"(?![A-Za-z])", name, re.I))
 
 
 _STANDING_RE = re.compile(r"<tr data-placing=.*?</tr>", re.S)

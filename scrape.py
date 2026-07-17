@@ -67,7 +67,12 @@ def collect_tournaments(args):
                 except lim.FetchError as exc:
                     log("  ! %s" % exc)
                     continue
-                if info["regulation"] != args.regulation:
+                # The details-page format field is often wrong ("Custom format",
+                # or a stale prior regulation), so also trust an explicit
+                # regulation stated in the tournament title.
+                if info["regulation"] != args.regulation and not lim.regulation_in_name(
+                    row["name"], args.regulation
+                ):
                     continue
                 row.update(info)
                 kept.append(row)
