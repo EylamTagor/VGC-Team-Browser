@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>VGC Reg M-B Teams</title>
+<title>VGC Teams</title>
 <style>
   :root {
     --bg: #12141a; --panel: #1a1d26; --panel2: #21252f; --line: #2e3340;
@@ -63,6 +63,8 @@
   .team .top { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font-size: 13px; }
   .place { font-weight: 700; color: var(--accent); }
   .team .meta { color: var(--dim); font-size: 12px; }
+  .src { font-size: 11px; padding: 1px 6px; border-radius: 4px; background: var(--panel2);
+         border: 1px solid var(--line); color: var(--accent); }
   .roster { display: flex; gap: 4px; margin: 8px 0 0; flex-wrap: wrap; }
   .slot { text-align: center; width: 78px; }
   .slot img { width: 56px; height: 56px; }
@@ -83,7 +85,7 @@
 
 <aside>
   <header>
-    <h1>Regulation M-B teams</h1>
+    <h1 id="title">VGC teams</h1>
     <div class="sub" id="dbinfo">loading…</div>
     <input id="search" placeholder="Search Pokemon…" autocomplete="off">
   </header>
@@ -98,6 +100,11 @@
 <main>
   <div class="bar">
     <div class="count" id="count"></div>
+    <label>events <select id="source">
+      <option value="">all</option>
+      <option value="limitless">Limitless</option>
+      <option value="victoryroad">official + VR (Victory Road)</option>
+    </select></label>
     <label>min players <select id="minPlayers"></select></label>
     <label>sort <select id="sort">
       <option value="strength">best finishes</option>
@@ -124,6 +131,10 @@ const ord = n => (n % 100 >= 11 && n % 100 <= 13) ? n + "th"
 fetch("data/teams.json").then(r => r.json()).then(db => {
   DB = db;
   db.pokemon.forEach(p => NAME[p.slug] = p.name);
+  // The regulation comes from the data file, so the page follows whatever
+  // scrape.py --regulation last built.
+  $("title").textContent = `Regulation ${db.regulation} teams`;
+  document.title = `VGC Reg ${db.regulation} Teams`;
   $("dbinfo").textContent =
     `${db.teams.length} teams · ${Object.keys(db.tournaments).length} tournaments · ${db.generated.slice(0, 10)}`;
   const sizes = [0, 16, 32, 64, 100, 150];
@@ -145,7 +156,10 @@ function matches(team) {
     if (st === S.INCLUDE && !mons.has(slug)) return false;
     if (st === S.EXCLUDE && mons.has(slug)) return false;
   }
-  return DB.tournaments[team.tournament].players >= +$("minPlayers").value;
+  const tour = DB.tournaments[team.tournament];
+  const src = $("source").value;
+  if (src && (tour.basis === "victoryroad") !== (src === "victoryroad")) return false;
+  return tour.players >= +$("minPlayers").value;
 }
 
 function sortTeams(teams) {
@@ -232,6 +246,7 @@ function card(t, dupes) {
     <div class="top">
       <span class="place">${ord(t.place)}</span>
       <span>${t.player}</span>
+      ${tour.basis === "victoryroad" ? `<span class="src">${tour.organizer}</span>` : ""}
       ${dupes ? `<span class="meta">· ${dupes} pilots ran this exact six</span>` : ""}
       <span class="meta">· <a href="${tour.url}" target="_blank" rel="noopener">${tour.name}</a>
         · ${tour.players} players · ${tour.date}${t.record ? " · " + t.record : ""}</span>
@@ -274,7 +289,7 @@ function wire() {
 }
 
 $("search").oninput = e => { query = e.target.value; render(); };
-$("sort").onchange = $("minPlayers").onchange = render;
+$("sort").onchange = $("minPlayers").onchange = $("source").onchange = render;
 $("clear").onclick = () => { state = {}; render(); };
 $("group").onclick = () => {
   grouped = !grouped;

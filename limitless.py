@@ -142,21 +142,157 @@ def parse_details(page_html):
     }
 
 
-def regulation_in_name(name, regulation):
-    """True if the tournament title explicitly claims `regulation` (e.g. "M-B").
+_DESC_RE = re.compile(r'<div class="description">(.*?)</div></div><div class="structure"', re.S)
 
-    The details-page format field is unreliable: big community/third-party events
-    often register as "Custom format", and many organizers leave it on the prior
-    regulation ("M-A") after a new one starts. The real regulation is stated in
-    the title, so we trust an explicit title mention. Matches "Reg M-B",
-    "Regulation Set M-B", "Champions-MB", "reg MB", "MOBILE/M-B", etc. The
-    non-letter lookarounds keep "MB" from matching inside words like "Combat".
+
+def parse_description(page_html):
+    """-> the organizer's free-text description from /tournament/<id>/details."""
+    m = _DESC_RE.search(page_html)
+    return _text(m.group(1)) if m else ""
+
+
+# --- regulations -----------------------------------------------------------
+#
+# Pokemon Champions regulation sets. `start` is inclusive and `end` exclusive
+# (the next set's start), both as UTC dates, which is what Limitless lists.
+# `new` is the species the set adds over the previous ones. A roster that uses
+# one of them cannot be from an earlier set, so it is used as evidence for
+# events that never say which regulation they are playing.
+# Source: victoryroad.pro/champions-regulations, champteams.gg/reg-m-d.
+REGULATIONS = {
+    "M-A": {"start": "2026-04-08", "end": "2026-06-17"},
+    "M-B": {"start": "2026-06-17", "end": "2026-09-09"},
+    "M-C": {"start": "2026-09-09", "end": "2026-12-02"},
+    "M-D": {
+        "start": "2026-12-02",
+        "end": "2027-03-03",
+        "new": [
+            "grumpig", "flygon", "zangoose", "seviper", "kecleon", "regirock",
+            "regice", "registeel", "latias", "latios", "porygon-z", "heatran",
+            "regigigas", "cryogonal", "cobalion", "terrakion", "virizion",
+            "regieleki", "regidrago", "grafaiai", "flamigo", "dondozo",
+            "tatsugiri",
+            # Greninja is also on the published M-D list, but it already
+            # appears on Reg M-B teams, so it proves nothing and is left out.
+        ],
+    },
+}
+
+_DASHES = "\\-\u2010\u2011\u2012\u2013\u2014/."  # - and the unicode dashes, / and .
+# Titles that announce a variant format rather than the standard ruleset. These
+# still say "Reg M-D" (the variant is built on it), so they are excluded first.
+_VARIANT_TITLE_RE = re.compile(
+    r"ban\s?list|off[\s-]?meta|underdog|draft|mono\s?type|little\s?cup|\b[1-3]v[1-3]\b|"
+    r"singles|throwback|\bonly\b|\b(?:UU|NU|RU|LC|NFE)\b|random|gimmick|inverse",
+    re.I,
+)
+# The same idea for descriptions, used only when nothing else says what the
+# event is. Narrower, because descriptions are long and mention a lot.
+_VARIANT_DESC_RE = re.compile(
+    r"ban\s?list|banned|off[\s-]?meta|draft|monotype|little\s?cup|\b[1-3]v[1-3]\b|"
+    r"singles|throwback|usable pok",
+    re.I,
+)
+
+
+def mentions_regulation(text, regulation, strict=False):
+    """True if `text` names `regulation` (e.g. "M-D").
+
+    Loose mode is for tournament titles: matches "Reg M-D", "Champions-MD",
+    "reg MD", "M/D", "M–D", "MOBILE/M-D", etc. Strict mode is for the much
+    longer descriptions, where "md" and "M D" occur by accident: it needs an
+    uppercase M and D joined by a dash, slash or dot ("M-D", "M–D", "M/D"), or a
+    preceding "Reg"/"Regulation" ("Regulation MD"). The lookarounds keep "MD"
+    from matching inside words like "Command", or "Md3" (Portuguese for Bo3).
     """
     letters = [c for c in regulation.upper() if c.isalpha()]
     if not letters:
         return False
-    core = r"[\s.\-]?".join(re.escape(c) for c in letters)
-    return bool(re.search(r"(?<![A-Za-z])" + core + r"(?![A-Za-z])", name, re.I))
+    esc = [re.escape(c) for c in letters]
+    edge_l, edge_r = r"(?<![^\W_])", r"(?![^\W_])"  # no letter/digit either side
+    if not strict:
+        core = ("[\\s%s]?" % _DASHES).join(esc)
+        return bool(re.search(edge_l + core + edge_r, text, re.I))
+    joined = ("\\s?[%s]\\s?" % _DASHES).join(esc)
+    loose = ("[\\s%s]?" % _DASHES).join(esc)
+    prefixed = r"(?i:\breg\w*\.?(?:\s+set)?)\s*" + loose
+    return bool(re.search(edge_l + "(?:" + joined + ")" + edge_r, text)
+                or re.search(prefixed + edge_r, text))
+
+
+def is_variant(title, description=None):
+    """True if the event announces a variant format (banlist, draft, ...)."""
+    if _VARIANT_TITLE_RE.search(title):
+        return True
+    return bool(description and _VARIANT_DESC_RE.search(description))
+
+
+def _in_window(date, regulation):
+    win = REGULATIONS.get(regulation)
+    if not win or not date:
+        return True  # unknown set: no date limits
+    return win["start"] <= date < win["end"]
+
+
+def _current_others(text, regulation, date, strict):
+    """Other regulations `text` names that were actually live on `date`.
+
+    A title or description that names a set which had already ended (a series
+    called "Reg M-B #5" running in December) is a stale label, not a claim.
+    """
+    return [
+        r for r in REGULATIONS
+        if r != regulation and _in_window(date, r) and mentions_regulation(text, r, strict)
+    ]
+
+
+def classify(row, info, description, regulation):
+    """Decide whether a tournament is played in `regulation`.
+
+    Limitless's format field cannot be trusted on its own: it had no option
+    for a new set when the set started, so organizers pick "Custom format" or
+    leave the previous set selected. Returns one of
+      "format" | "title" | "description"   accepted, and on what basis
+      "roster"                              unclear: accept only if the teams use
+                                            Pokemon new to this set (see roster_ok)
+      None                                  not in this regulation
+    """
+    name, date, label = row["name"], row["date"], info.get("regulation")
+    if not _in_window(date, regulation):
+        return None
+    if is_variant(name):
+        return None
+    if label == regulation:
+        return "format"
+    if mentions_regulation(name, regulation):
+        return "title"
+    if _current_others(name, regulation, date, strict=False):
+        return None
+    if mentions_regulation(description, regulation, strict=True):
+        return "description"
+    if _current_others(description, regulation, date, strict=True):
+        return None
+    generic = label in (None, "Custom format") or label in REGULATIONS
+    if generic and REGULATIONS.get(regulation, {}).get("new") and not is_variant(name, description):
+        return "roster"
+    return None
+
+
+def roster_ok(teams, regulation, share=0.25):
+    """True if enough of `teams` (lists of slugs) use a Pokemon new to `regulation`.
+
+    In real M-D events 55-90% of teams carry Heatran, a Regi, a Lati, Tatsugiri
+    or another new arrival; an M-C practice event held in December had 12%.
+    """
+    new = REGULATIONS.get(regulation, {}).get("new") or []
+    if not teams or not new:
+        return False
+
+    def is_new(slug):
+        return any(slug == s or slug.startswith(s + "-") for s in new)
+
+    hits = sum(1 for mons in teams if any(is_new(m) for m in mons))
+    return hits >= max(1, share * len(teams))
 
 
 _STANDING_RE = re.compile(r"<tr data-placing=.*?</tr>", re.S)

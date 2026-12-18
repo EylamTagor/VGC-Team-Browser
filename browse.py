@@ -6,6 +6,7 @@
     python3 browse.py -i garchomp --sets                  show items/abilities/moves
     python3 browse.py -i whimsicott --archetypes          group identical 6-mon cores
     python3 browse.py -i kingambit --export 1             Showdown paste of the top hit
+    python3 browse.py -i heatran --source victoryroad     official + VR Circuit events only
 
 Any Pokemon that is neither included nor excluded is free to appear or not
 ("may include"), which is the default for everything.
@@ -57,7 +58,7 @@ def resolve(db, names):
     return out
 
 
-def filter_teams(db, include=(), exclude=(), any_of=(), min_players=0, min_strength=0.0):
+def filter_teams(db, include=(), exclude=(), any_of=(), min_players=0, min_strength=0.0, source=None):
     include, exclude, any_of = set(include), set(exclude), set(any_of)
     out = []
     for team in db["teams"]:
@@ -70,6 +71,8 @@ def filter_teams(db, include=(), exclude=(), any_of=(), min_players=0, min_stren
             continue
         tour = db["tournaments"][team["tournament"]]
         if tour["players"] < min_players or team["strength"] < min_strength:
+            continue
+        if source and (tour.get("basis") == "victoryroad") != (source == "victoryroad"):
             continue
         out.append(team)
     return out
@@ -126,6 +129,8 @@ def main():
                     help="team must have at least one of these")
     ap.add_argument("--min-players", type=int, default=0, help="only events at least this big")
     ap.add_argument("--min-strength", type=float, default=0.0, help="only finishes this strong")
+    ap.add_argument("--source", choices=["limitless", "victoryroad"],
+                    help="only Limitless events, or only the official/VR events from Victory Road")
     ap.add_argument("-n", "--limit", type=int, default=15, help="teams to print (default: 15)")
     ap.add_argument("-s", "--sets", action="store_true", help="print items/abilities/moves")
     ap.add_argument("--archetypes", action="store_true",
@@ -148,7 +153,7 @@ def main():
     include = resolve(db, args.include)
     exclude = resolve(db, args.exclude)
     any_of = resolve(db, args.any)
-    teams = filter_teams(db, include, exclude, any_of, args.min_players, args.min_strength)
+    teams = filter_teams(db, include, exclude, any_of, args.min_players, args.min_strength, args.source)
 
     bits = []
     if include:
