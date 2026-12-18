@@ -34,6 +34,10 @@
   .mon { display: flex; align-items: center; gap: 8px; padding: 3px 6px; border-radius: 6px;
          cursor: pointer; user-select: none; border: 1px solid transparent; }
   .mon:hover { background: var(--panel2); }
+  /* Limitless sprites are cropped to each Pokemon, so no two share a shape
+     (Froslass is 22x31, Basculegion 42x29). Fit them into the square box at
+     their own aspect ratio instead of stretching them to fill it. */
+  .mon img, .slot img { object-fit: contain; object-position: center bottom; }
   .mon img { width: 30px; height: 30px; image-rendering: -webkit-optimize-contrast; }
   .mon .nm { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .mon .ct { color: var(--dim); font-size: 11px; font-variant-numeric: tabular-nums; }
